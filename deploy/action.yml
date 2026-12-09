@@ -1,5 +1,5 @@
-name: Deploy published Docker image
-description: Deploy a published image by digest via Docker Compose over SSH, without building.
+name: Deploy Docker Compose
+description: Deploy a published image or a Compose project over SSH, without building.
 
 inputs:
   image:
@@ -13,7 +13,21 @@ inputs:
     description: Published sha256 digest; required with registry when image is omitted
   service-name:
     required: false
-    description: Docker Compose service name; required unless dry-run is true
+    description: Docker Compose service name for single-service deployment
+  project:
+    required: false
+    default: "false"
+    description: Deploy the Compose project instead of a single service
+  images:
+    required: false
+    default: "{}"
+    description: JSON object mapping changed Compose services to immutable image references in project mode
+  compose-source:
+    required: false
+    description: Optional repository-relative Compose file to sync to compose-file in project mode
+  jobs:
+    required: false
+    description: Whitespace-separated profiled services to run in order before project startup
   ssh-host:
     required: false
     description: SSH host; required unless dry-run is true
@@ -49,7 +63,7 @@ runs:
   steps:
     - name: Resolve and validate published image
       id: image
-      if: inputs.dry-run != 'true'
+      if: inputs.dry-run != 'true' && inputs.project != 'true'
       shell: bash
       env:
         IMAGE: ${{ inputs.image }}
@@ -97,7 +111,7 @@ runs:
         done
 
     - name: Deploy over SSH
-      if: inputs.dry-run != 'true'
+      if: inputs.dry-run != 'true' && inputs.project != 'true'
       uses: appleboy/ssh-action@v1.2.5
       with:
         host: ${{ inputs.ssh-host }}
@@ -145,3 +159,34 @@ runs:
           fi
           "$@" pull '${{ steps.image.outputs.service_name }}'
           "$@" up -d --no-deps --no-build '${{ steps.image.outputs.service_name }}'
+
+    - name: Prepare project deployment
+      id: project
+      if: inputs.dry-run != 'true' && inputs.project == 'true'
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        IMAGE: ${{ inputs.image }}
+        REGISTRY: ${{ inputs.registry }}
+        DIGEST: ${{ inputs.digest }}
+        SERVICE_NAME: ${{ inputs.service-name }}
+        SSH_HOST: ${{ inputs.ssh-host }}
+        SSH_USER: ${{ inputs.ssh-user }}
+        SSH_KEY: ${{ inputs.ssh-key }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        COMPOSE_FILE: ${{ inputs.compose-file }}
+        ENV_FILE: ${{ inputs.env-file }}
+        COMPOSE_SOURCE: ${{ inputs.compose-source }}
+        IMAGES: ${{ inputs.images }}
+        JOBS: ${{ inputs.jobs }}
+      run: python3 "$ACTION_PATH/prepare-project.py"
+
+    - name: Deploy project over SSH
+      if: inputs.dry-run != 'true' && inputs.project == 'true'
+      uses: appleboy/ssh-action@v1.2.5
+      with:
+        host: ${{ inputs.ssh-host }}
+        username: ${{ inputs.ssh-user }}
+        key: ${{ inputs.ssh-key }}
+        port: ${{ inputs.ssh-port }}
+        script_path: ${{ steps.project.outputs.script_path }}

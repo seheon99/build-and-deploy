@@ -253,8 +253,9 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(set(build['outputs']), {'image', 'digest'})
         self.assertFalse(any('ssh-action' in step.get('uses', '') for step in build['runs']['steps']))
         self.assertFalse(any('docker/' in step.get('uses', '') for step in self.deploy['runs']['steps']))
-        for step in self.deploy['runs']['steps']:
-            self.assertEqual(step['if'], "inputs.dry-run != 'true'")
+        for index, step in enumerate(self.deploy['runs']['steps']):
+            mode = "!=" if index < 2 else "=="
+            self.assertEqual(step['if'], f"inputs.dry-run != 'true' && inputs.project {mode} 'true'")
 
     def test_build_outputs(self):
         build = yaml.safe_load((ROOT / 'build/action.yml').read_text())
