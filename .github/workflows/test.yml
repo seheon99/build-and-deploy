@@ -27,7 +27,7 @@ jobs:
         uses: ./build
         with:
           image: ghcr.io/seheon99/build-and-deploy-test
-          context: tests/fixtures/app
+          context: tests/build/fixtures/app
           build-args: GREETING=hello from CI
           push: false
       - name: Reject an invalid image name
@@ -36,7 +36,7 @@ jobs:
         uses: ./build
         with:
           image: ghcr.io/seheon99/Build-And-Deploy-Test
-          context: tests/fixtures/app
+          context: tests/build/fixtures/app
           push: false
       - name: Check the results
         env:

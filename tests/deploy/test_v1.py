@@ -14,7 +14,7 @@ import unittest
 import yaml
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DIGEST = 'sha256:' + 'a' * 64
 IMAGE = 'ghcr.io/example/app@' + DIGEST
 

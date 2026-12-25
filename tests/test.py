@@ -7,32 +7,51 @@ from pathlib import Path
 import sys
 import unittest
 
-import test_build_action
-import test_deploy_v1
-import test_pinned_actions
-import test_shell_lint
+import build.action
+import build.test_inputs
+import build.test_output
+import build.test_publish
+import deploy.test_v1
+import repo.test_pinned_actions
+import repo.test_shell_lint
 
 
 # Add each new test module here. An unlisted or empty module fails the run.
 MODULES = [
-    test_build_action,    # build/action.yml: inputs, publishing and output
-    test_deploy_v1,       # deploy/action.yml and action.yml, until #18 replaces them
-    test_pinned_actions,  # third-party actions are pinned to a commit SHA
-    test_shell_lint,      # shellcheck on the shell in action files and scripts
+    # build/action.yml
+    build.test_inputs,         # input definitions and validation
+    build.test_publish,        # login, tags and publishing
+    build.test_output,         # the image output
+    # deploy/action.yml
+    deploy.test_v1,            # v1 deploy and root actions, until #18 replaces them
+    # The whole repository
+    repo.test_pinned_actions,  # third-party actions are pinned to a commit SHA
+    repo.test_shell_lint,      # shellcheck on the shell in action files and scripts
+]
+
+# Modules that only support the tests in their folder. A test in one of them fails the run.
+HELPERS = [
+    build.action,
 ]
 
 
 class EntryPointTest(unittest.TestCase):
     def test_every_python_file_in_tests_is_listed_above(self):
-        listed = sorted(Path(module.__file__).resolve() for module in MODULES)
+        listed = sorted(Path(module.__file__).resolve() for module in MODULES + HELPERS)
         present = sorted(path for path in Path(__file__).resolve().parent.rglob('*.py')
-                         if path != Path(__file__).resolve())
-        self.assertEqual(present, listed, 'Add the missing module to MODULES in tests/test.py')
+                         if path != Path(__file__).resolve()
+                         and (path.name != '__init__.py' or path.read_text()))
+        self.assertEqual(present, listed, 'Add the missing module to tests/test.py')
 
     def test_every_listed_module_contains_tests(self):
         empty = [module.__name__ for module in MODULES
                  if unittest.defaultTestLoader.loadTestsFromModule(module).countTestCases() == 0]
         self.assertEqual(empty, [])
+
+    def test_helpers_contain_no_tests(self):
+        with_tests = [module.__name__ for module in HELPERS
+                      if unittest.defaultTestLoader.loadTestsFromModule(module).countTestCases()]
+        self.assertEqual(with_tests, [])
 
 
 if __name__ == '__main__':
