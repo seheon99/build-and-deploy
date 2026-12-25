@@ -10,9 +10,11 @@ BUILDX, LOGIN, BUILD = ACTION['runs']['steps']
 
 
 class BuildActionTest(unittest.TestCase):
-    def test_only_image_is_required(self):
-        self.assertEqual(set(ACTION['inputs']), {'image', 'context', 'build-args', 'push'})
-        self.assertIs(ACTION['inputs']['image']['required'], True)
+    def test_image_is_the_only_required_input(self):
+        self.assertEqual({name: ACTION['inputs'][name]['required'] for name in ACTION['inputs']},
+                         {'image': True, 'context': False, 'build-args': False, 'push': False})
+
+    def test_input_defaults(self):
         self.assertEqual(ACTION['inputs']['context']['default'], '.')
         self.assertEqual(ACTION['inputs']['build-args']['default'], '')
         self.assertEqual(ACTION['inputs']['push']['default'], 'true')

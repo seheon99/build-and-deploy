@@ -24,13 +24,10 @@ MODULES = [
     repo.test_shell_lint,      # shellcheck on the shell in action files and scripts
 ]
 
-# Modules that only support the tests in their folder. A test in one of them fails the run.
-HELPERS = []
-
 
 class EntryPointTest(unittest.TestCase):
     def test_every_python_file_in_tests_is_listed_above(self):
-        listed = sorted(Path(module.__file__).resolve() for module in MODULES + HELPERS)
+        listed = sorted(Path(module.__file__).resolve() for module in MODULES)
         present = sorted(path for path in Path(__file__).resolve().parent.rglob('*.py')
                          if path != Path(__file__).resolve()
                          and (path.name != '__init__.py' or path.read_text()))
@@ -40,11 +37,6 @@ class EntryPointTest(unittest.TestCase):
         empty = [module.__name__ for module in MODULES
                  if unittest.defaultTestLoader.loadTestsFromModule(module).countTestCases() == 0]
         self.assertEqual(empty, [])
-
-    def test_helpers_contain_no_tests(self):
-        with_tests = [module.__name__ for module in HELPERS
-                      if unittest.defaultTestLoader.loadTestsFromModule(module).countTestCases()]
-        self.assertEqual(with_tests, [])
 
 
 if __name__ == '__main__':
