@@ -6,7 +6,9 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PINNED = re.compile(r'[^@]+@[0-9a-f]{40}|docker://[^@]+@sha256:[0-9a-f]{64}')
+# GitHub's own actions may use a version tag; everything else needs a commit SHA.
+PINNED = re.compile(r'[^@]+@[0-9a-f]{40}|docker://[^@]+@sha256:[0-9a-f]{64}'
+                    r'|actions/[^@]+@v\d+(\.\d+){0,2}')
 
 
 def references(node):
@@ -30,14 +32,17 @@ def unpinned(text):
 class PinnedActionsTest(unittest.TestCase):
     def test_reports_references_that_can_move(self):
         moving = ['owner/action@v1', 'owner/action@main', 'owner/action@0123abc',
-                  'owner/action', 'docker://alpine:3', 'owner/repo/.github/workflows/ci.yml@v1']
-        fixed = ['owner/action@' + 'a' * 40, 'owner/repo/path@' + 'a' * 40, './build',
-                 'docker://alpine@sha256:' + 'a' * 64]
-        steps = [{'uses': reference} for reference in moving[:-1] + fixed]
+                  'owner/action', 'docker://alpine:3', 'actions/checkout', 'actions/checkout@main',
+                  'actions-evil/checkout@v7', 'evil/actions/checkout@v7',
+                  'owner/repo/.github/workflows/ci.yml@v1']
+        allowed = ['actions/checkout@v7', 'actions/cache/restore@v4.2.0',
+                   'owner/action@' + 'a' * 40, 'owner/repo/path@' + 'a' * 40, './build',
+                   'docker://alpine@sha256:' + 'a' * 64]
+        steps = [{'uses': reference} for reference in moving[:-1] + allowed]
         workflow = {'jobs': {'steps': {'steps': steps}, 'reusable': {'uses': moving[-1]}}}
         self.assertCountEqual(unpinned(yaml.safe_dump(workflow)), moving)
 
-    def test_every_third_party_action_is_pinned_to_a_commit(self):
+    def test_every_action_in_this_repo_is_pinned(self):
         files = [path for pattern in ('action.y*ml', '*/**/action.y*ml', '.github/workflows/*.y*ml')
                  for path in ROOT.glob(pattern)]
         self.assertIn(ROOT / 'build/action.yml', files)
