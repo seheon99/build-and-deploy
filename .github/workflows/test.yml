@@ -29,7 +29,7 @@ jobs:
           image: ghcr.io/seheon99/build-and-deploy-test
           context: tests/build/fixtures/app
           build-args: GREETING=hello from CI
-          push: false
+          push: ${{ github.event_name == 'pull_request' }}
       - name: Check the results
         env:
           IMAGE: ${{ steps.build.outputs.image }}

@@ -27,7 +27,6 @@ jobs:
         id: build
         with:
           image: ghcr.io/your-org/your-app
-          push: ${{ github.event_name == 'push' }}
 
   deploy:
     if: github.event_name == 'push'
@@ -59,11 +58,13 @@ jobs:
 | `image` | Yes | | Lowercase GHCR repository, without a tag or digest |
 | `context` | No | `.` | Docker build context |
 | `build-args` | No | | Build arguments, one `KEY=VALUE` per line |
-| `push` | No | `true` | Publish the image |
+| `push` | No | `true` | Publish the image outside pull request workflows |
 
 | Output | Description |
 | --- | --- |
-| `image` | Published image as `repository@sha256:...`, or empty when `push` is `false` |
+| `image` | Published image as `repository@sha256:...`, or empty when publishing is skipped |
+
+On `pull_request` and `pull_request_target`, the action builds the image, skips GHCR login and publishing, and returns an empty `image` output even when `push` is `true`.
 
 ## Deploy
 
@@ -102,8 +103,8 @@ APP_IMAGE_DIGEST=
 - `.env` must already contain `<SERVICE>_IMAGE_DIGEST`: the service name in upper case, with hyphens as underscores.
 - Without a healthcheck, the job succeeds as soon as the container runs, even if the app does not work.
 - New GHCR packages start private. Log in to GHCR on the server as the SSH user, or make the package public.
-- For `ssh-known-hosts`, run `cat /etc/ssh/ssh_host_ed25519_key.pub` on the server itself and put the `ssh-host` value in front.
+- For `ssh-known-hosts`, run `cat /etc/ssh/ssh_host_ed25519_key.pub` on the server itself and put the `ssh-host` value in front. SSH on port 22 trusts only the supplied entry. An unknown or changed host key stops deployment before any remote commands run.
 
 ## Tailscale setup
 
-Create the tag `tag:ci-deploy` with access to the server's port 22, and a federated identity for your repository with that tag and the **Auth Keys > Write** scope. The deploy job needs `id-token: write`. See the [official guide](https://tailscale.com/docs/integrations/github/github-action).
+Create the tag `tag:ci-deploy` with access to the server's port 22, and a GitHub OIDC federated identity with that tag and the **Auth Keys > Write** scope. Restrict the identity to the branch or GitHub environment that runs the deploy job. Set `tailscale-client-id` and `tailscale-audience` to the identity's client ID and audience. The deploy job requires `id-token: write` and proceeds to SSH only after the Tailscale ping succeeds. See the [official guide](https://tailscale.com/docs/integrations/github/github-action).

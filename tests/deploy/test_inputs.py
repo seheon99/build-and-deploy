@@ -12,10 +12,14 @@ VALID = {'image': 'ghcr.io/example/app@sha256:' + 'a' * 64, 'service': 'app',
          'tailscale-client-id': 'client', 'tailscale-audience': 'audience'}
 
 
-def validate(inputs):
+OIDC = {'ACTIONS_ID_TOKEN_REQUEST_URL': 'https://example.com/token',
+        'ACTIONS_ID_TOKEN_REQUEST_TOKEN': 'token'}
+
+
+def validate(inputs, oidc=OIDC):
     validation = step('Validate inputs')
     return subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', validation['run']],
-                          env=dict(os.environ, **step_environment(validation, inputs)),
+                          env={**os.environ, **step_environment(validation, inputs), **oidc},
                           capture_output=True, text=True)
 
 
@@ -32,6 +36,13 @@ class InputsTest(unittest.TestCase):
     def test_accepts_valid_inputs(self):
         result = validate(VALID)
         self.assertEqual((result.returncode, result.stderr), (0, ''))
+
+    def test_requires_both_oidc_environment_variables(self):
+        for name in OIDC:
+            with self.subTest(name=name):
+                result = validate(VALID, {**OIDC, name: ''})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('deploy requires id-token: write', result.stderr)
 
     def test_rejects_empty_image(self):
         result = validate({**VALID, 'image': ''})
