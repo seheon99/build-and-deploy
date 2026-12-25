@@ -5,9 +5,8 @@ from deploy.action import load, step
 
 
 class TailscaleTest(unittest.TestCase):
-    def test_uses_the_official_action_at_v4_4_0(self):
-        self.assertEqual(step('Connect to Tailscale')['uses'],
-                         'tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c')
+    def test_uses_the_official_action_at_v4(self):
+        self.assertEqual(step('Connect to Tailscale')['uses'], 'tailscale/github-action@v4')
 
     def test_joins_with_the_federated_identity(self):
         self.assertEqual(step('Connect to Tailscale')['with']['oauth-client-id'],

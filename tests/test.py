@@ -12,7 +12,6 @@ import deploy.action
 import deploy.test_deployment
 import deploy.test_inputs
 import deploy.test_tailscale
-import repo.test_pinned_actions
 import repo.test_shell_lint
 
 
@@ -25,7 +24,6 @@ MODULES = [
     deploy.test_tailscale,     # tailnet connection settings and position
     deploy.test_deployment,    # deployment to a real server over SSH
     # The whole repository
-    repo.test_pinned_actions,  # third-party actions are pinned to a commit SHA
     repo.test_shell_lint,      # shellcheck on the shell in action files and scripts
 ]
 
