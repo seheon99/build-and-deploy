@@ -147,7 +147,7 @@ Its client ID and audience are the two `tailscale-` inputs. The deploy job also 
 
 ## Going back to an earlier release
 
-There is no automatic rollback. If the new image does not start or become healthy, the job fails and `.env` keeps the new digest. Fix the cause and re-run the job, or go back.
+There is no automatic rollback. If the pull fails, or the new image does not start or become healthy, the job fails and `.env` keeps the new digest. Fix the cause and re-run the job, or go back.
 
 To go back, open the workflow run of the earlier release and re-run its `deploy` job. It deploys that release's image without a new build. GitHub allows this for 30 days after the run.
 
