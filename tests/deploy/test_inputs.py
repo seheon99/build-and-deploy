@@ -8,7 +8,8 @@ from deploy.action import load, step, step_environment
 
 VALID = {'image': 'ghcr.io/example/app@sha256:' + 'a' * 64, 'service': 'app',
          'remote-path': '/srv/app', 'ssh-host': 'server.example', 'ssh-user': 'deployer',
-         'ssh-key': 'key', 'ssh-known-hosts': 'server.example ssh-ed25519 key'}
+         'ssh-key': 'key', 'ssh-known-hosts': 'server.example ssh-ed25519 key',
+         'tailscale-client-id': 'client', 'tailscale-audience': 'audience'}
 
 
 def validate(inputs):
@@ -19,10 +20,11 @@ def validate(inputs):
 
 
 class InputsTest(unittest.TestCase):
-    def test_inputs_are_the_seven_required_ones(self):
+    def test_inputs_are_the_nine_required_ones(self):
         self.assertEqual({name: definition['required'] for name, definition in load()['inputs'].items()},
                          {'image': True, 'service': True, 'remote-path': True, 'ssh-host': True,
-                          'ssh-user': True, 'ssh-key': True, 'ssh-known-hosts': True})
+                          'ssh-user': True, 'ssh-key': True, 'ssh-known-hosts': True,
+                          'tailscale-client-id': True, 'tailscale-audience': True})
 
     def test_validation_runs_first(self):
         self.assertEqual(load()['runs']['steps'][0]['name'], 'Validate inputs')
@@ -65,3 +67,13 @@ class InputsTest(unittest.TestCase):
         result = validate({**VALID, 'ssh-known-hosts': ''})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('ssh-known-hosts is required', result.stderr)
+
+    def test_rejects_empty_tailscale_client_id(self):
+        result = validate({**VALID, 'tailscale-client-id': ''})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('tailscale-client-id is required', result.stderr)
+
+    def test_rejects_empty_tailscale_audience(self):
+        result = validate({**VALID, 'tailscale-audience': ''})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('tailscale-audience is required', result.stderr)

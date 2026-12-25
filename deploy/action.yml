@@ -1,5 +1,5 @@
 name: Deploy published Docker image
-description: Deploy an image digest to one Docker Compose service over SSH and wait until it is healthy.
+description: Deploy an image digest to one Docker Compose service through Tailscale and wait until it is healthy.
 
 inputs:
   image:
@@ -13,7 +13,7 @@ inputs:
     description: Absolute directory on the server that holds compose.yaml and .env
   ssh-host:
     required: true
-    description: Server host name
+    description: Server's tailnet name
   ssh-user:
     required: true
     description: SSH user name
@@ -23,6 +23,12 @@ inputs:
   ssh-known-hosts:
     required: true
     description: Expected host key line for the server, in known_hosts format
+  tailscale-client-id:
+    required: true
+    description: Tailscale federated identity client ID
+  tailscale-audience:
+    required: true
+    description: Tailscale federated identity audience
 
 runs:
   using: composite
@@ -38,6 +44,8 @@ runs:
         SSH_USER: ${{ inputs.ssh-user }}
         SSH_KEY: ${{ inputs.ssh-key }}
         SSH_KNOWN_HOSTS: ${{ inputs.ssh-known-hosts }}
+        TAILSCALE_CLIENT_ID: ${{ inputs.tailscale-client-id }}
+        TAILSCALE_AUDIENCE: ${{ inputs.tailscale-audience }}
       run: |
         : "${IMAGE:?image is required}"
         : "${SERVICE:?service is required}"
@@ -46,6 +54,17 @@ runs:
         : "${SSH_USER:?ssh-user is required}"
         : "${SSH_KEY:?ssh-key is required}"
         : "${SSH_KNOWN_HOSTS:?ssh-known-hosts is required}"
+        : "${TAILSCALE_CLIENT_ID:?tailscale-client-id is required}"
+        : "${TAILSCALE_AUDIENCE:?tailscale-audience is required}"
+
+    # Also fails the job if the server does not answer a ping through the tailnet.
+    - name: Connect to Tailscale
+      uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+      with:
+        oauth-client-id: ${{ inputs.tailscale-client-id }}
+        audience: ${{ inputs.tailscale-audience }}
+        tags: tag:ci-deploy
+        ping: ${{ inputs.ssh-host }}
 
     - name: Deploy over SSH
       shell: bash

@@ -11,6 +11,7 @@ import build.test_action
 import deploy.action
 import deploy.test_deployment
 import deploy.test_inputs
+import deploy.test_tailscale
 import repo.test_pinned_actions
 import repo.test_shell_lint
 
@@ -21,6 +22,7 @@ MODULES = [
     build.test_action,         # interface, publishing and the image output
     # deploy/action.yml
     deploy.test_inputs,        # input definitions and validation
+    deploy.test_tailscale,     # tailnet connection settings and position
     deploy.test_deployment,    # deployment to a real server over SSH
     # The whole repository
     repo.test_pinned_actions,  # third-party actions are pinned to a commit SHA
