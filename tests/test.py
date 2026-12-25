@@ -7,10 +7,7 @@ from pathlib import Path
 import sys
 import unittest
 
-import build.action
-import build.test_inputs
-import build.test_output
-import build.test_publish
+import build.test_action
 import deploy.test_v1
 import repo.test_pinned_actions
 import repo.test_shell_lint
@@ -19,9 +16,7 @@ import repo.test_shell_lint
 # Add each new test module here. An unlisted or empty module fails the run.
 MODULES = [
     # build/action.yml
-    build.test_inputs,         # input definitions and validation
-    build.test_publish,        # login, tags and publishing
-    build.test_output,         # the image output
+    build.test_action,         # interface, publishing and the image output
     # deploy/action.yml
     deploy.test_v1,            # v1 deploy and root actions, until #18 replaces them
     # The whole repository
@@ -30,9 +25,7 @@ MODULES = [
 ]
 
 # Modules that only support the tests in their folder. A test in one of them fails the run.
-HELPERS = [
-    build.action,
-]
+HELPERS = []
 
 
 class EntryPointTest(unittest.TestCase):
