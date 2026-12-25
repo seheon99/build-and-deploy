@@ -1,12 +1,18 @@
-# Docker Service CD
+# Build and Deploy
 
-Build and sign Docker images in GHCR, then deploy them via Docker Compose over SSH.
+Two GitHub Actions for one Docker Compose service:
 
-## Usage
+- `build` builds an image, publishes it to GHCR and returns its digest.
+- `deploy` connects to your server through Tailscale, starts that exact image and waits until it is healthy.
+
+## Example
+
+Pull requests only build the image. Pushes to `main` publish and deploy it.
 
 ```yaml
 name: Build and deploy
 on:
+  pull_request:
   push:
     branches: [main]
 
@@ -16,94 +22,160 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write
     outputs:
       image: ${{ steps.build.outputs.image }}
     steps:
-      - uses: seheon99/build-and-deploy/build@v1.5.0
+      - uses: actions/checkout@v7
+      - uses: seheon99/build-and-deploy/build@v2
         id: build
         with:
-          registry: ghcr.io/your-org/your-app
+          image: ghcr.io/your-org/your-app
+          push: ${{ github.event_name == 'push' }}
 
   deploy:
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      id-token: write
+    concurrency:
+      group: deploy-your-app
+      queue: max
     steps:
-      - uses: seheon99/build-and-deploy/deploy@v1.5.0
+      - uses: seheon99/build-and-deploy/deploy@v2
         with:
           image: ${{ needs.build.outputs.image }}
-          service-name: app
+          service: app
+          remote-path: /path/to/app
           ssh-host: ${{ secrets.SSH_HOST }}
           ssh-user: ${{ secrets.SSH_USER }}
           ssh-key: ${{ secrets.SSH_KEY }}
-          working-directory: /srv/app
+          ssh-known-hosts: ${{ secrets.SSH_KNOWN_HOSTS }}
+          tailscale-client-id: ${{ vars.TAILSCALE_CLIENT_ID }}
+          tailscale-audience: ${{ vars.TAILSCALE_AUDIENCE }}
 ```
 
-Build outputs `image` (`repository@sha256:…`) and `digest` (`sha256:…`).
-Retry the deploy job without rebuilding, or deploy a previously published digest.
-Pin actions to a reviewed commit SHA in production.
+Give each app its own concurrency group. `queue: max` makes deployments wait their turn instead of being cancelled.
 
-## Inputs
-
-### Build
+## Build
 
 | Input | Required | Default | Description |
 | --- | :---: | --- | --- |
-| `registry` | Yes | | Image repository |
+| `image` | Yes | | Lowercase GHCR repository, without a tag or digest |
 | `context` | No | `.` | Docker build context |
-| `dockerfile` | No | `{context}/Dockerfile` | Dockerfile path |
 | `build-args` | No | | Build arguments, one `KEY=VALUE` per line |
-| `skip-checkout` | No | `false` | Skip repository checkout |
-| `dry-run` | No | `false` | Build without pushing or signing |
+| `push` | No | `true` | Publish the image |
 
-### Deploy
+| Output | Description |
+| --- | --- |
+| `image` | Published image as `repository@sha256:...`, or empty when `push` is `false` |
 
-| Input | Required | Default | Description |
-| --- | :---: | --- | --- |
-| `image` | Conditional | | Full image reference (`repository@sha256:…`) |
-| `registry` | Conditional | | Image repository |
-| `digest` | Conditional | | Published SHA-256 digest |
-| `service-name` | Yes | | Docker Compose service name |
-| `ssh-host` | Yes | | SSH host |
-| `ssh-user` | Yes | | SSH username |
-| `ssh-key` | Yes | | SSH private key |
-| `ssh-port` | No | `22` | SSH port |
-| `working-directory` | No | `.` | Remote deployment directory |
-| `compose-file` | No | Auto-discovery | Compose file path |
-| `env-file` | No | `.env` | Environment file path |
-| `dry-run` | No | `false` | Skip SSH deployment |
+Images are tagged with the commit SHA only.
 
-Provide either `image` or both `registry` and `digest`.
+## Deploy
 
-Required inputs are only enforced when `dry-run` is false.
-Build outputs are empty in dry-run mode.
+All inputs are required.
 
-## Server Setup
+| Input | Description |
+| --- | --- |
+| `image` | Image to deploy, as `repository@sha256:...` |
+| `service` | Compose service name |
+| `remote-path` | Absolute directory on the server that holds `compose.yaml` and `.env` |
+| `ssh-host` | Server's tailnet name |
+| `ssh-user` | SSH user name |
+| `ssh-key` | SSH private key, without a passphrase |
+| `ssh-known-hosts` | Server's host key line |
+| `tailscale-client-id` | Client ID of the Tailscale federated identity |
+| `tailscale-audience` | Audience of the Tailscale federated identity |
 
-Install Docker with Compose and authenticate to GHCR for private images.
-Create the deployment directory with a Compose file and an environment file.
+## Server setup
 
-`compose.yaml`
+The server needs:
+
+- Bash and Docker Compose
+- a connection to your tailnet
+- an SSH account that can run Docker Compose and write `.env`, with SSH on port 22
+
+New GHCR packages start private. Log in to GHCR on the server as the SSH user, or make the package public.
+
+`compose.yaml`:
 
 ```yaml
 services:
   app:
     image: ghcr.io/your-org/your-app@${APP_IMAGE_DIGEST}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 5s
+      retries: 10
 ```
 
-`.env`
+`.env`:
 
 ```dotenv
 APP_IMAGE_DIGEST=
 ```
 
-The digest variable must already exist, even for the first deployment.
-The action updates both `APP_IMAGE_DIGEST` and `APP_IMAGE` (the full image reference).
-Service names are uppercased, with hyphens converted to underscores and consecutive underscores collapsed.
+The variable is the service name in upper case, with hyphens as underscores, followed by `_IMAGE_DIGEST`. It must exist before the first deployment and may be empty.
 
-For custom paths, set `working-directory`, `compose-file`, and `env-file`.
-Relative file paths resolve from `working-directory`, which is relative to the SSH login directory unless absolute.
+Add a healthcheck that suits your app to every service you deploy. Without one, the job succeeds as soon as the container is running, even if the app does not work.
 
-Deployment validates the updated Compose configuration before replacing the environment file, then pulls and starts the target service.
-Failures after validation do not roll back the environment file.
+### Host key
+
+Read the public host key on the server itself, for example from its console:
+
+```sh
+cat /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+Put the `ssh-host` value in front of it, and use the result as `ssh-known-hosts`:
+
+```text
+your-server ssh-ed25519 AAAA...
+```
+
+Do not use `ssh-keyscan` from another machine: it accepts whichever server answers.
+
+## Tailscale setup
+
+Your tailnet needs:
+
+- the tag `tag:ci-deploy`, with access to the server's port 22
+- a federated identity that trusts your GitHub repository, with that tag and the **Auth Keys > Write** scope
+
+Its client ID and audience are the two `tailscale-` inputs. The deploy job also needs `id-token: write`, as in the example. See the [Tailscale guide for GitHub Actions](https://tailscale.com/docs/integrations/github/github-action).
+
+## Going back to an earlier release
+
+There is no automatic rollback. If the new image does not start or become healthy, the job fails and `.env` keeps the new digest. Fix the cause and re-run the job, or go back.
+
+To go back, open the workflow run of the earlier release and re-run its `deploy` job. It deploys that release's image without a new build. GitHub allows this for 30 days after the run.
+
+## Migrating from v1
+
+Existing v1 tags keep working. To move to v2:
+
+- **Root action:** `seheon99/build-and-deploy@v1` has no v2 version. Use `build` and `deploy` in two jobs, as in the example.
+- **Permissions:** move `id-token: write` from the build job to the deploy job. Images are no longer signed.
+- **Image tags:** images no longer get a branch tag, only the commit SHA.
+- **Compose:** use `image: <repository>@${<SERVICE>_IMAGE_DIGEST}`. v2 no longer writes `<SERVICE>_IMAGE`.
+- **New deploy inputs:** `ssh-known-hosts`, `tailscale-client-id` and `tailscale-audience`.
+
+| v1 build | v2 |
+| --- | --- |
+| `registry` | `image` |
+| `dockerfile` | Removed; uses `Dockerfile` in `context` |
+| `skip-checkout` | Removed; run `actions/checkout` yourself |
+| `dry-run: true` | `push: false` |
+| `digest` output | Removed; part of the `image` output |
+
+| v1 deploy | v2 |
+| --- | --- |
+| `registry` and `digest` | `image` |
+| `service-name` | `service` |
+| `working-directory` | `remote-path`, which must be absolute |
+| `compose-file` | Removed; uses `compose.yaml` in `remote-path` |
+| `env-file` | Removed; uses `.env` in `remote-path` |
+| `ssh-host` | Same name, but now the server's tailnet name |
+| `ssh-port` | Removed; uses port 22 |
+| `dry-run` | Removed; skip the job instead |
