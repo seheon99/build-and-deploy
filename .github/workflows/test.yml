@@ -8,18 +8,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python3 -m pip install PyYAML
-      - run: python3 -m unittest discover -s tests
+      - run: python3 tests/test.py
 
-  lint:
+  # Separate from tests/test.py because actionlint runs as its own pinned container.
+  actionlint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: actionlint
-        uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
-      - run: python3 -m pip install PyYAML
-      - name: shellcheck
-        run: python3 tests/shellcheck.py
+      - uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
 
+  # Separate from tests/test.py because only a workflow can run the real action.
   build:
     runs-on: ubuntu-latest
     steps:
