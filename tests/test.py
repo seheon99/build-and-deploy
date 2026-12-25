@@ -1,7 +1,7 @@
 """Run every test in this repository: python3 tests/test.py
 
-Needs PyYAML, shellcheck, and the Docker CLI with Compose. The v1 deployment tests run on Linux
-only and are shown as skipped elsewhere.
+Needs PyYAML, shellcheck and Docker. The deployment tests start a privileged container as their
+server.
 """
 from pathlib import Path
 import sys
@@ -11,7 +11,9 @@ import build.action
 import build.test_inputs
 import build.test_output
 import build.test_publish
-import deploy.test_v1
+import deploy.action
+import deploy.test_deployment
+import deploy.test_inputs
 import repo.test_pinned_actions
 import repo.test_shell_lint
 
@@ -23,7 +25,8 @@ MODULES = [
     build.test_publish,        # login, tags and publishing
     build.test_output,         # the image output
     # deploy/action.yml
-    deploy.test_v1,            # v1 deploy and root actions, until #18 replaces them
+    deploy.test_inputs,        # input definitions and validation
+    deploy.test_deployment,    # deployment to a real server over SSH
     # The whole repository
     repo.test_pinned_actions,  # third-party actions are pinned to a commit SHA
     repo.test_shell_lint,      # shellcheck on the shell in action files and scripts
@@ -32,6 +35,7 @@ MODULES = [
 # Modules that only support the tests in their folder. A test in one of them fails the run.
 HELPERS = [
     build.action,
+    deploy.action,
 ]
 
 

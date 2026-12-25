@@ -53,33 +53,15 @@ class BuildActionTest(unittest.TestCase):
 
 
 class DeployActionTest(unittest.TestCase):
-    def test_resolve_and_validate_published_image(self):
-        self.assertEqual(
-            lint_step('deploy/action.yml', 'Resolve and validate published image'), '')
+    def test_validate_inputs(self):
+        self.assertEqual(lint_step('deploy/action.yml', 'Validate inputs'), '')
+
+    def test_deploy_over_ssh(self):
+        self.assertEqual(lint_step('deploy/action.yml', 'Deploy over SSH'), '')
 
     def test_shell_steps_are_exactly_those_tested_above(self):
         self.assertEqual([step['name'] for step in shell_steps('deploy/action.yml')],
-                         ['Resolve and validate published image'])
-
-
-class RootActionTest(unittest.TestCase):
-    def test_validate_required_inputs(self):
-        self.assertEqual(
-            lint_step('action.yml', 'Validate required inputs (non dry-run)'), '')
-
-    def test_sign_the_published_image(self):
-        self.assertEqual(
-            lint_step('action.yml', 'Sign the published Docker image (skip on dry-run)'), '')
-
-    def test_resolve_and_validate_published_image(self):
-        self.assertEqual(
-            lint_step('action.yml', 'Resolve and validate published image'), '')
-
-    def test_shell_steps_are_exactly_those_tested_above(self):
-        self.assertEqual([step['name'] for step in shell_steps('action.yml')],
-                         ['Validate required inputs (non dry-run)',
-                          'Sign the published Docker image (skip on dry-run)',
-                          'Resolve and validate published image'])
+                         ['Validate inputs', 'Deploy over SSH'])
 
 
 class RepositoryTest(unittest.TestCase):
@@ -87,7 +69,7 @@ class RepositoryTest(unittest.TestCase):
         # For a new action, add a test class above and its path here.
         files = [*ROOT.rglob('action.yml'), *ROOT.rglob('action.yaml')]
         self.assertEqual(sorted(str(file.relative_to(ROOT)) for file in files),
-                         ['action.yml', 'build/action.yml', 'deploy/action.yml'])
+                         ['build/action.yml', 'deploy/action.yml'])
 
     def test_there_are_no_shell_scripts_yet(self):
         # For a new script, add a named test that lints it and its path here.

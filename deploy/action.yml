@@ -1,147 +1,82 @@
 name: Deploy published Docker image
-description: Deploy a published image by digest via Docker Compose over SSH, without building.
+description: Deploy an image digest to one Docker Compose service over SSH and wait until it is healthy.
 
 inputs:
   image:
-    required: false
-    description: Immutable image reference (repository@sha256:digest)
-  registry:
-    required: false
-    description: Image repository; required with digest when image is omitted
-  digest:
-    required: false
-    description: Published sha256 digest; required with registry when image is omitted
-  service-name:
-    required: false
-    description: Docker Compose service name; required unless dry-run is true
+    required: true
+    description: Digest reference to deploy (ghcr.io/owner/name@sha256:...)
+  service:
+    required: true
+    description: Docker Compose service name
+  remote-path:
+    required: true
+    description: Absolute directory on the server that holds compose.yaml and .env
   ssh-host:
-    required: false
-    description: SSH host; required unless dry-run is true
+    required: true
+    description: Server host name
   ssh-user:
-    required: false
-    description: SSH user; required unless dry-run is true
+    required: true
+    description: SSH user name
   ssh-key:
-    required: false
-    description: SSH private key; required unless dry-run is true
-  ssh-port:
-    required: false
-    default: "22"
-    description: SSH port
-  working-directory:
-    required: false
-    default: "."
-    description: Remote deployment directory, relative to the SSH login directory or absolute
-  compose-file:
-    required: false
-    default: ""
-    description: Remote Compose file, relative to working-directory or absolute; empty uses Compose discovery
-  env-file:
-    required: false
-    default: ".env"
-    description: Remote environment file, relative to working-directory or absolute
-  dry-run:
-    required: false
-    default: "false"
-    description: Skip input validation and SSH deployment
+    required: true
+    description: SSH private key for that user, without a passphrase
+  ssh-known-hosts:
+    required: true
+    description: Expected host key line for the server, in known_hosts format
 
 runs:
   using: composite
   steps:
-    - name: Resolve and validate published image
-      id: image
-      if: inputs.dry-run != 'true'
+    # GitHub does not enforce required inputs.
+    - name: Validate inputs
       shell: bash
       env:
         IMAGE: ${{ inputs.image }}
-        REGISTRY: ${{ inputs.registry }}
-        DIGEST: ${{ inputs.digest }}
-        SERVICE_NAME: ${{ inputs.service-name }}
+        SERVICE: ${{ inputs.service }}
+        REMOTE_PATH: ${{ inputs.remote-path }}
         SSH_HOST: ${{ inputs.ssh-host }}
         SSH_USER: ${{ inputs.ssh-user }}
         SSH_KEY: ${{ inputs.ssh-key }}
-        WORKING_DIRECTORY: ${{ inputs.working-directory }}
-        COMPOSE_FILE: ${{ inputs.compose-file }}
-        ENV_FILE: ${{ inputs.env-file }}
+        SSH_KNOWN_HOSTS: ${{ inputs.ssh-known-hosts }}
       run: |
-        if [[ -z "$IMAGE" ]]; then
-          IMAGE="${REGISTRY}@${DIGEST}"
-        elif [[ ( -n "$REGISTRY" && "$REGISTRY" != "${IMAGE%@*}" ) ||
-                ( -n "$DIGEST" && "$DIGEST" != "${IMAGE##*@}" ) ]]; then
-          echo 'image conflicts with registry or digest' >&2
-          exit 1
-        fi
-        if [[ ! "$IMAGE" =~ ^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$ ]]; then
-          echo 'Provide image as repository@sha256:digest, or registry and digest' >&2
-          exit 1
-        fi
-        if [[ ! "$SERVICE_NAME" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
-          echo 'Provide a valid Docker Compose service-name' >&2
-          exit 1
-        fi
-        if [[ -z "$SSH_HOST" || -z "$SSH_USER" || -z "$SSH_KEY" ]]; then
-          echo 'ssh-host, ssh-user, and ssh-key are required' >&2
-          exit 1
-        fi
-        VARIABLE=$(echo "$SERVICE_NAME" | tr '[:lower:]-' '[:upper:]_' | sed 's/_\+/_/g')
-        echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
-        echo "digest=${IMAGE##*@}" >> "$GITHUB_OUTPUT"
-        echo "service_name=$SERVICE_NAME" >> "$GITHUB_OUTPUT"
-        echo "variable=$VARIABLE" >> "$GITHUB_OUTPUT"
-        # Encode paths so quotes and shell metacharacters remain data in the SSH script.
-        for key in WORKING_DIRECTORY COMPOSE_FILE ENV_FILE; do
-          encoded=$(printf '%s' "${!key}" | base64 -w0)
-          if [[ -n "$encoded" ]]; then
-            echo "::add-mask::$encoded"
-          fi
-          echo "${key,,}=$encoded" >> "$GITHUB_OUTPUT"
-        done
+        : "${IMAGE:?image is required}"
+        : "${SERVICE:?service is required}"
+        : "${REMOTE_PATH:?remote-path is required}"
+        : "${SSH_HOST:?ssh-host is required}"
+        : "${SSH_USER:?ssh-user is required}"
+        : "${SSH_KEY:?ssh-key is required}"
+        : "${SSH_KNOWN_HOSTS:?ssh-known-hosts is required}"
 
     - name: Deploy over SSH
-      if: inputs.dry-run != 'true'
-      uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
-      with:
-        host: ${{ inputs.ssh-host }}
-        username: ${{ inputs.ssh-user }}
-        key: ${{ inputs.ssh-key }}
-        port: ${{ inputs.ssh-port }}
-        script: |
-          set -eu
-          WORKING_DIRECTORY=$(printf '%s' '${{ steps.image.outputs.working_directory }}' | base64 -d)
-          COMPOSE_FILE=$(printf '%s' '${{ steps.image.outputs.compose_file }}' | base64 -d)
-          ENV_FILE=$(printf '%s' '${{ steps.image.outputs.env_file }}' | base64 -d)
-          cd -- "$WORKING_DIRECTORY"
-          test -f "$ENV_FILE"
-          DIGEST_KEY='${{ steps.image.outputs.variable }}_IMAGE_DIGEST'
-          if ! grep -q -- "^${DIGEST_KEY}=" "$ENV_FILE"; then
-            echo "Missing required digest variable: $DIGEST_KEY" >&2
-            exit 1
-          fi
-          CANDIDATE=$(mktemp -- "${ENV_FILE}.XXXXXX")
-          trap 'rm -f -- "$CANDIDATE"' EXIT
-          trap 'exit 1' HUP INT TERM
-          cp -p -- "$ENV_FILE" "$CANDIDATE"
-          for entry in '${{ steps.image.outputs.variable }}_IMAGE_DIGEST=${{ steps.image.outputs.digest }}' '${{ steps.image.outputs.variable }}_IMAGE=${{ steps.image.outputs.image }}'; do
-            key=${entry%%=*}
-            if grep -q -- "^${key}=" "$CANDIDATE"; then
-              sed -i "s|^${key}=.*|${entry}|" -- "$CANDIDATE"
-            else
-              printf '\n%s\n' "$entry" >> "$CANDIDATE"
-            fi
-          done
-          # Candidate values take precedence over stale SSH environment variables.
-          set -- env '${{ steps.image.outputs.variable }}_IMAGE_DIGEST=${{ steps.image.outputs.digest }}' \
-            '${{ steps.image.outputs.variable }}_IMAGE=${{ steps.image.outputs.image }}' \
-            docker compose --env-file "$CANDIDATE"
-          if [ -n "$COMPOSE_FILE" ]; then
-            set -- "$@" -f "$COMPOSE_FILE"
-          fi
-          "$@" config --quiet
-          mv -f -- "$CANDIDATE" "$ENV_FILE"
-          set -- env '${{ steps.image.outputs.variable }}_IMAGE_DIGEST=${{ steps.image.outputs.digest }}' \
-            '${{ steps.image.outputs.variable }}_IMAGE=${{ steps.image.outputs.image }}' \
-            docker compose --env-file "$ENV_FILE"
-          if [ -n "$COMPOSE_FILE" ]; then
-            set -- "$@" -f "$COMPOSE_FILE"
-          fi
-          "$@" pull '${{ steps.image.outputs.service_name }}'
-          "$@" up -d --no-deps --no-build '${{ steps.image.outputs.service_name }}'
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        SERVICE: ${{ inputs.service }}
+        REMOTE_PATH: ${{ inputs.remote-path }}
+        SSH_HOST: ${{ inputs.ssh-host }}
+        SSH_USER: ${{ inputs.ssh-user }}
+        SSH_KEY: ${{ inputs.ssh-key }}
+        SSH_KNOWN_HOSTS: ${{ inputs.ssh-known-hosts }}
+      run: |
+        umask 077
+        trap 'rm -f "$RUNNER_TEMP/ssh-key"' EXIT
+        printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/ssh-key"
+        printf '%s\n' "$SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/known-hosts"
+
+        ssh -i "$RUNNER_TEMP/ssh-key" \
+          -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known-hosts" \
+          "$SSH_USER@$SSH_HOST" \
+          "bash -s -- ${REMOTE_PATH@Q} ${SERVICE@Q} ${IMAGE@Q}" <<'SERVER'
+        set -euo pipefail
+        service=$2 digest=${3#*@}
+        variable=$(tr 'a-z-' 'A-Z_' <<< "$service")_IMAGE_DIGEST
+
+        cd -- "$1"
+        grep -q "^$variable=" .env || { echo "$variable is missing from .env" >&2; exit 1; }
+        # Not sed -i, which needs write access to the directory.
+        env=$(sed "s/^$variable=.*/$variable=$digest/" .env)
+        printf '%s\n' "$env" > .env
+
+        docker compose pull "$service"
+        docker compose up -d --no-deps --wait "$service"
+        SERVER
