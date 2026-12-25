@@ -104,9 +104,6 @@ class ReferencesTest(unittest.TestCase):
 
 
 class RepositoryTest(unittest.TestCase):
-    def test_root_action(self):
-        self.assertEqual(unpinned((ROOT / 'action.yml').read_text()), [])
-
     def test_build_action(self):
         self.assertEqual(unpinned((ROOT / 'build/action.yml').read_text()), [])
 
@@ -121,5 +118,4 @@ class RepositoryTest(unittest.TestCase):
         files = [*ROOT.rglob('action.yml'), *ROOT.rglob('action.yaml'),
                  *ROOT.glob('.github/workflows/*.yml'), *ROOT.glob('.github/workflows/*.yaml')]
         self.assertEqual(sorted(str(file.relative_to(ROOT)) for file in files),
-                         ['.github/workflows/test.yml', 'action.yml', 'build/action.yml',
-                          'deploy/action.yml'])
+                         ['.github/workflows/test.yml', 'build/action.yml', 'deploy/action.yml'])
