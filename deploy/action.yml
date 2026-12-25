@@ -56,6 +56,8 @@ runs:
         : "${SSH_KNOWN_HOSTS:?ssh-known-hosts is required}"
         : "${TAILSCALE_CLIENT_ID:?tailscale-client-id is required}"
         : "${TAILSCALE_AUDIENCE:?tailscale-audience is required}"
+        : "${ACTIONS_ID_TOKEN_REQUEST_URL:?deploy requires id-token: write}"
+        : "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:?deploy requires id-token: write}"
 
     # Also fails the job if the server does not answer a ping through the tailnet.
     - name: Connect to Tailscale
@@ -78,13 +80,14 @@ runs:
         SSH_KNOWN_HOSTS: ${{ inputs.ssh-known-hosts }}
       run: |
         umask 077
-        trap 'rm -f "$RUNNER_TEMP/ssh-key"' EXIT
-        printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/ssh-key"
-        printf '%s\n' "$SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/known-hosts"
+        ssh_dir=$(mktemp -d "$RUNNER_TEMP/deploy-ssh.XXXXXX")
+        trap 'rm -rf "$ssh_dir"' EXIT
+        printf '%s\n' "$SSH_KEY" > "$ssh_dir/key"
+        printf '%s\n' "$SSH_KNOWN_HOSTS" > "$ssh_dir/known-hosts"
 
-        ssh -i "$RUNNER_TEMP/ssh-key" \
-          -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known-hosts" \
-          "$SSH_USER@$SSH_HOST" \
+        ssh -F /dev/null -i "$ssh_dir/key" -o BatchMode=yes \
+          -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=none \
+          -o UserKnownHostsFile="$ssh_dir/known-hosts" -- "$SSH_USER@$SSH_HOST" \
           "bash -s -- ${REMOTE_PATH@Q} ${SERVICE@Q} ${IMAGE@Q}" <<'SERVER'
         set -euo pipefail
         service=$2 digest=${3#*@}

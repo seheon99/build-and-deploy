@@ -19,13 +19,16 @@ class BuildActionTest(unittest.TestCase):
         self.assertEqual(ACTION['inputs']['build-args']['default'], '')
         self.assertEqual(ACTION['inputs']['push']['default'], 'true')
 
-    def test_logs_in_only_when_pushing(self):
+    def test_logs_in_only_when_pushing_outside_pull_requests(self):
         self.assertIn('docker/login-action@', LOGIN['uses'])
-        self.assertEqual(LOGIN['if'], "inputs.push == 'true'")
+        self.assertEqual(LOGIN['id'], 'login')
+        self.assertEqual(LOGIN['if'], "inputs.push == 'true'"
+                         " && github.event_name != 'pull_request'"
+                         " && github.event_name != 'pull_request_target'")
 
     def test_publishes_only_when_pushing(self):
         self.assertIn('docker/build-push-action@', BUILD['uses'])
-        self.assertEqual(BUILD['with']['push'], '${{ inputs.push }}')
+        self.assertEqual(BUILD['with']['push'], "${{ steps.login.outcome == 'success' }}")
 
     def test_tags_only_the_commit_sha(self):
         self.assertEqual(BUILD['with']['tags'], '${{ inputs.image }}:${{ github.sha }}')
@@ -34,5 +37,5 @@ class BuildActionTest(unittest.TestCase):
         self.assertEqual(set(ACTION['outputs']), {'image'})
         self.assertEqual(BUILD['id'], 'build')
         self.assertEqual(ACTION['outputs']['image']['value'],
-                         "${{ inputs.push == 'true'"
+                         "${{ steps.login.outcome == 'success' && steps.build.outputs.digest"
                          " && format('{0}@{1}', inputs.image, steps.build.outputs.digest) || '' }}")

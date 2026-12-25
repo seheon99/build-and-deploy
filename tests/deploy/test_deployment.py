@@ -109,6 +109,10 @@ services:
     image: ghcr.io/containerd/busybox@${USER_API_IMAGE_DIGEST}
 ''', env='USER_API_IMAGE_DIGEST=\n')
 
+        # A matching system-wide key must not override the supplied key.
+        self.addCleanup(self.on_server, 'rm -f /etc/ssh/ssh_known_hosts')
+        self.on_server('cat > /etc/ssh/ssh_known_hosts', input='localhost ' + self.host_key + '\n')
+
         # The client's own public key is a valid key, but not the server's.
         result = self.deploy(image=NEW_IMAGE, service='user-api',
                              known_hosts='localhost ' + self.on_server('cat /root/key.pub'))
