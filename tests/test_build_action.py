@@ -35,7 +35,7 @@ def validate(image, push):
 
 class InterfaceTest(unittest.TestCase):
     def test_inputs_are_image_context_build_args_and_push(self):
-        self.assertEqual(list(load()['inputs']), ['image', 'context', 'build-args', 'push'])
+        self.assertEqual(set(load()['inputs']), {'image', 'context', 'build-args', 'push'})
 
     def test_image_is_required(self):
         self.assertIs(load()['inputs']['image']['required'], True)
@@ -59,80 +59,96 @@ class InterfaceTest(unittest.TestCase):
 
 
 class ImageValidationTest(unittest.TestCase):
-    def assert_accepted(self, result):
-        self.assertEqual((result.returncode, result.stderr), (0, ''))
-
-    def assert_rejected(self, result):
-        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
-
     def test_runs_before_every_other_step(self):
         self.assertEqual(load()['runs']['steps'][0]['name'], 'Validate inputs')
 
     def test_accepts_owner_and_name(self):
-        self.assert_accepted(validate(image='ghcr.io/example/app', push='true'))
+        result = validate(image='ghcr.io/example/app', push='true')
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
 
     def test_accepts_nested_name(self):
-        self.assert_accepted(validate(image='ghcr.io/example/group/app', push='true'))
+        result = validate(image='ghcr.io/example/group/app', push='true')
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
 
     def test_accepts_single_separators(self):
-        self.assert_accepted(validate(image='ghcr.io/my-org/my_app.web', push='true'))
+        result = validate(image='ghcr.io/my-org/my_app.web', push='true')
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
 
     def test_accepts_double_hyphen_and_double_underscore(self):
-        self.assert_accepted(validate(image='ghcr.io/my--org/my__app', push='true'))
+        result = validate(image='ghcr.io/my--org/my__app', push='true')
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
 
     def test_rejects_empty_image(self):
-        self.assert_rejected(validate(image='', push='true'))
+        result = validate(image='', push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_missing_registry(self):
-        self.assert_rejected(validate(image='example/app', push='true'))
+        result = validate(image='example/app', push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_another_registry(self):
-        self.assert_rejected(validate(image='docker.io/example/app', push='true'))
+        result = validate(image='docker.io/example/app', push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_registry_that_only_starts_with_ghcr_io(self):
-        self.assert_rejected(validate(image='ghcr.io.evil.com/example/app', push='true'))
+        result = validate(image='ghcr.io.evil.com/example/app', push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_url(self):
-        self.assert_rejected(validate(image='https://ghcr.io/example/app', push='true'))
+        result = validate(image='https://ghcr.io/example/app', push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_missing_name(self):
-        self.assert_rejected(validate(image='ghcr.io/example', push='true'))
+        result = validate(image='ghcr.io/example', push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_empty_owner(self):
-        self.assert_rejected(validate(image='ghcr.io//app', push='true'))
+        result = validate(image='ghcr.io//app', push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_trailing_slash(self):
-        self.assert_rejected(validate(image='ghcr.io/example/app/', push='true'))
+        result = validate(image='ghcr.io/example/app/', push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_name_starting_with_separator(self):
-        self.assert_rejected(validate(image='ghcr.io/example/-app', push='true'))
+        result = validate(image='ghcr.io/example/-app', push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_uppercase_registry(self):
-        self.assert_rejected(validate(image='GHCR.io/example/app', push='true'))
+        result = validate(image='GHCR.io/example/app', push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_uppercase_owner(self):
-        self.assert_rejected(validate(image='ghcr.io/Example/app', push='true'))
+        result = validate(image='ghcr.io/Example/app', push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_uppercase_name(self):
-        self.assert_rejected(validate(image='ghcr.io/example/App', push='true'))
+        result = validate(image='ghcr.io/example/App', push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_tag(self):
-        self.assert_rejected(validate(image='ghcr.io/example/app:latest', push='true'))
+        result = validate(image='ghcr.io/example/app:latest', push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_digest(self):
-        self.assert_rejected(validate(image='ghcr.io/example/app@sha256:' + 'a' * 64, push='true'))
+        result = validate(image='ghcr.io/example/app@sha256:' + 'a' * 64, push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_comma(self):
-        self.assert_rejected(validate(image='ghcr.io/example/app,evil', push='true'))
+        result = validate(image='ghcr.io/example/app,evil', push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_second_line(self):
-        self.assert_rejected(validate(image='ghcr.io/example/app\nevil', push='true'))
+        result = validate(image='ghcr.io/example/app\nevil', push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_leading_space(self):
-        self.assert_rejected(validate(image=' ghcr.io/example/app', push='true'))
+        result = validate(image=' ghcr.io/example/app', push='true')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
     def test_rejects_invalid_image_without_push(self):
-        self.assert_rejected(validate(image='ghcr.io/example/App', push='false'))
+        result = validate(image='ghcr.io/example/App', push='false')
+        self.assertEqual((result.returncode, result.stderr), (1, IMAGE_ERROR))
 
 
 class PushValidationTest(unittest.TestCase):
@@ -187,8 +203,20 @@ class PublishingTest(unittest.TestCase):
             self.assertEqual(output.read_text(),
                              'image=ghcr.io/example/app@sha256:' + 'a' * 64 + '\n')
 
-    def test_does_not_check_out_the_repository(self):
-        self.assertNotIn('actions/checkout', ACTION.read_text())
+    def test_output_uses_the_digest_of_the_build(self):
+        self.assertEqual(step_using('docker/build-push-action')['id'], 'build')
+        self.assertEqual(step('Export published image')['id'], 'image')
+        self.assertEqual(step('Export published image')['env'],
+                         {'IMAGE': '${{ inputs.image }}',
+                          'DIGEST': '${{ steps.build.outputs.digest }}'})
 
-    def test_does_not_sign_with_cosign(self):
-        self.assertNotIn('cosign', ACTION.read_text())
+    def test_uses_only_buildx_login_and_build_push(self):
+        # In particular: no checkout, no cosign, and no second login.
+        self.assertEqual([step['uses'].split('@')[0] for step in load()['runs']['steps']
+                          if 'uses' in step],
+                         ['docker/setup-buildx-action', 'docker/login-action',
+                          'docker/build-push-action'])
+
+    def test_runs_only_validation_and_export_as_shell(self):
+        self.assertEqual([step['name'] for step in load()['runs']['steps'] if 'run' in step],
+                         ['Validate inputs', 'Export published image'])

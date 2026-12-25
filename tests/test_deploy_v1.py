@@ -65,29 +65,23 @@ class ResolveTest(unittest.TestCase):
         self.assertEqual(outputs['service_name'], 'user-api')
         self.assertEqual(outputs['variable'], 'USER_API')
 
-    def test_encodes_and_masks_working_directory(self):
-        result, outputs = resolve(WORKING_DIRECTORY="/srv/private app's")
+    def test_prints_only_masks_for_the_encoded_paths(self):
+        result, outputs = resolve(WORKING_DIRECTORY="/srv/private app's",
+                                  COMPOSE_FILE='config/production.yml',
+                                  ENV_FILE='config/private.env')
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(outputs['working_directory'], 'L3Nydi9wcml2YXRlIGFwcCdz')
-        self.assertIn('::add-mask::L3Nydi9wcml2YXRlIGFwcCdz\n', result.stdout)
-        self.assertNotIn("/srv/private app's", result.stdout)
-
-    def test_encodes_and_masks_compose_file(self):
-        result, outputs = resolve(COMPOSE_FILE='config/production.yml')
         self.assertEqual(outputs['compose_file'], 'Y29uZmlnL3Byb2R1Y3Rpb24ueW1s')
-        self.assertIn('::add-mask::Y29uZmlnL3Byb2R1Y3Rpb24ueW1s\n', result.stdout)
-        self.assertNotIn('config/production.yml', result.stdout)
-
-    def test_encodes_and_masks_env_file(self):
-        result, outputs = resolve(ENV_FILE='config/private.env')
         self.assertEqual(outputs['env_file'], 'Y29uZmlnL3ByaXZhdGUuZW52')
-        self.assertIn('::add-mask::Y29uZmlnL3ByaXZhdGUuZW52\n', result.stdout)
-        self.assertNotIn('config/private.env', result.stdout)
+        self.assertEqual(result.stdout, '::add-mask::L3Nydi9wcml2YXRlIGFwcCdz\n'
+                                        '::add-mask::Y29uZmlnL3Byb2R1Y3Rpb24ueW1s\n'
+                                        '::add-mask::Y29uZmlnL3ByaXZhdGUuZW52\n')
 
     def test_does_not_mask_an_empty_path(self):
-        result, outputs = resolve(COMPOSE_FILE='')
+        result, outputs = resolve(WORKING_DIRECTORY='.', COMPOSE_FILE='', ENV_FILE='.env')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(outputs['compose_file'], '')
-        self.assertNotIn('::add-mask::', result.stdout.splitlines())
+        self.assertEqual(result.stdout, '::add-mask::Lg==\n::add-mask::LmVudg==\n')
 
     def test_rejects_tag(self):
         result, outputs = resolve(IMAGE='ghcr.io/example/app:latest')
@@ -139,13 +133,13 @@ class RemoteTest(unittest.TestCase):
         (self.home / 'docker').write_text('#!/bin/sh\n' + script)
         (self.home / 'docker').chmod(0o755)
 
-    def deploy(self, inputs=None, **env):
+    def run_remote_script(self, inputs=None, shell='sh', **env):
         result, outputs = resolve(**(inputs or {}))
         self.assertEqual(result.returncode, 0, result.stderr)
         script = step('deploy/action.yml', 'Deploy over SSH')['with']['script']
         for name, value in outputs.items():
             script = script.replace('${{ steps.image.outputs.' + name + ' }}', value)
-        return subprocess.run(['sh', '-c', script], cwd=self.home, capture_output=True, text=True,
+        return subprocess.run([shell, '-c', script], cwd=self.home, capture_output=True, text=True,
                               env=dict(os.environ, PATH=f"{self.home}:{os.environ['PATH']}", **env))
 
 
@@ -157,8 +151,8 @@ class RemoteUpdateTest(RemoteTest):
         self.install_docker('{ printf "%s:" "$PWD"; printf " [%s]" "$@"; echo; } >> "$LOG"\n'
                             'case " $* " in *" $FAIL "*) exit 42;; esac\n')
 
-    def deploy(self, inputs=None, fail='nothing'):
-        return super().deploy(inputs, LOG=str(self.home / 'docker.log'), FAIL=fail)
+    def deploy(self, inputs=None, shell='sh', fail='nothing'):
+        return self.run_remote_script(inputs, shell, LOG=str(self.home / 'docker.log'), FAIL=fail)
 
     def commands(self):
         """Return the recorded commands, with the random candidate suffix replaced."""
@@ -190,7 +184,21 @@ class RemoteUpdateTest(RemoteTest):
         self.assertEqual((first.returncode, second.returncode), (0, 0), second.stderr)
         self.assertEqual((self.home / '.env').read_text(),
                          f'OTHER=keep\nUSER_API_IMAGE_DIGEST={DIGEST}\n\nUSER_API_IMAGE={IMAGE}\n')
-        self.assertEqual(len(self.commands()), 6)
+        self.assertEqual(self.commands(), [
+            f'{self.home}: [compose] [--env-file] [.env.CANDIDATE] [config] [--quiet]',
+            f'{self.home}: [compose] [--env-file] [.env] [pull] [user-api]',
+            f'{self.home}: [compose] [--env-file] [.env] [up] [-d] [--no-deps] [--no-build] [user-api]',
+            f'{self.home}: [compose] [--env-file] [.env.CANDIDATE] [config] [--quiet]',
+            f'{self.home}: [compose] [--env-file] [.env] [pull] [user-api]',
+            f'{self.home}: [compose] [--env-file] [.env] [up] [-d] [--no-deps] [--no-build] [user-api]',
+        ])
+
+    def test_works_when_the_login_shell_is_bash(self):
+        (self.home / '.env').write_text('OTHER=keep\nUSER_API_IMAGE_DIGEST=old\n')
+        result = self.deploy(shell='bash')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.home / '.env').read_text(),
+                         f'OTHER=keep\nUSER_API_IMAGE_DIGEST={DIGEST}\n\nUSER_API_IMAGE={IMAGE}\n')
 
     def test_relative_paths_with_shell_characters(self):
         app = self.home / "remote app's $(touch injected)"
@@ -214,31 +222,45 @@ class RemoteUpdateTest(RemoteTest):
             ' [-f] [config/compose production.yml] [up] [-d] [--no-deps] [--no-build] [user-api]',
         ])
 
-    def test_absolute_paths(self):
-        app = self.home / 'app'
+    def test_absolute_paths_with_shell_characters(self):
+        app = self.home / "remote app's $(touch injected)"
         (app / 'config').mkdir(parents=True)
-        (app / 'config/production.env').write_text('OTHER=keep\nUSER_API_IMAGE_DIGEST=old\n')
+        (app / "config/production's.env").write_text('OTHER=keep\nUSER_API_IMAGE_DIGEST=old\n')
         result = self.deploy({'WORKING_DIRECTORY': f'{app}',
-                              'COMPOSE_FILE': f'{app}/config/compose.yml',
-                              'ENV_FILE': f'{app}/config/production.env'})
+                              'COMPOSE_FILE': f'{app}/config/compose production.yml',
+                              'ENV_FILE': f"{app}/config/production's.env"})
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((app / 'config/production.env').read_text(),
+        self.assertEqual((app / "config/production's.env").read_text(),
                          f'OTHER=keep\nUSER_API_IMAGE_DIGEST={DIGEST}\n\nUSER_API_IMAGE={IMAGE}\n')
+        self.assertFalse((self.home / 'injected').exists())
         self.assertEqual(self.commands(), [
-            f'{app}: [compose] [--env-file] [{app}/config/production.env.CANDIDATE]'
-            f' [-f] [{app}/config/compose.yml] [config] [--quiet]',
-            f'{app}: [compose] [--env-file] [{app}/config/production.env]'
-            f' [-f] [{app}/config/compose.yml] [pull] [user-api]',
-            f'{app}: [compose] [--env-file] [{app}/config/production.env]'
-            f' [-f] [{app}/config/compose.yml] [up] [-d] [--no-deps] [--no-build] [user-api]',
+            f"{app}: [compose] [--env-file] [{app}/config/production's.env.CANDIDATE]"
+            f' [-f] [{app}/config/compose production.yml] [config] [--quiet]',
+            f"{app}: [compose] [--env-file] [{app}/config/production's.env]"
+            f' [-f] [{app}/config/compose production.yml] [pull] [user-api]',
+            f"{app}: [compose] [--env-file] [{app}/config/production's.env]"
+            f' [-f] [{app}/config/compose production.yml] [up] [-d] [--no-deps] [--no-build] [user-api]',
         ])
 
     def test_env_file_starting_with_a_hyphen(self):
-        (self.home / '-production.env').write_text('USER_API_IMAGE_DIGEST=old\n')
-        result = self.deploy({'ENV_FILE': '-production.env'})
+        app = self.home / "remote app's $(touch injected)"
+        app.mkdir()
+        (app / '-production.env').write_text('USER_API_IMAGE_DIGEST=old\n')
+        result = self.deploy({'WORKING_DIRECTORY': "remote app's $(touch injected)",
+                              'COMPOSE_FILE': 'config/compose production.yml',
+                              'ENV_FILE': '-production.env'})
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.home / '-production.env').read_text(),
+        self.assertEqual((app / '-production.env').read_text(),
                          f'USER_API_IMAGE_DIGEST={DIGEST}\n\nUSER_API_IMAGE={IMAGE}\n')
+        self.assertFalse((self.home / 'injected').exists())
+        self.assertEqual(self.commands(), [
+            f'{app}: [compose] [--env-file] [-production.env.CANDIDATE]'
+            ' [-f] [config/compose production.yml] [config] [--quiet]',
+            f'{app}: [compose] [--env-file] [-production.env]'
+            ' [-f] [config/compose production.yml] [pull] [user-api]',
+            f'{app}: [compose] [--env-file] [-production.env]'
+            ' [-f] [config/compose production.yml] [up] [-d] [--no-deps] [--no-build] [user-api]',
+        ])
 
     def test_missing_working_directory_stops_before_docker(self):
         (self.home / '.env').write_text('USER_API_IMAGE_DIGEST=old\n')
@@ -262,6 +284,7 @@ class RemoteUpdateTest(RemoteTest):
                          'Missing required digest variable: USER_API_IMAGE_DIGEST\n')
         self.assertEqual(self.commands(), [])
         self.assertEqual((self.home / '.env').read_text(), 'OTHER=keep\n')
+        self.assertEqual(list(self.home.glob('.env.*')), [])
 
     def test_rejected_compose_file_leaves_the_environment_unchanged(self):
         (self.home / '.env').write_text('USER_API_IMAGE_DIGEST=old\n')
@@ -312,7 +335,7 @@ class RemoteComposeTest(RemoteTest):
             '  user-api:\n'
             '    image: ghcr.io/example/app@${USER_API_IMAGE_DIGEST}\n'
             '    env_file: .env\n')
-        result = self.deploy(USER_API_IMAGE_DIGEST='stale')
+        result = self.run_remote_script(USER_API_IMAGE_DIGEST='stale')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.home / 'validated-image').read_text(), IMAGE + '\n')
         self.assertTrue((self.home / 'deployed').exists())
@@ -326,7 +349,7 @@ class RemoteComposeTest(RemoteTest):
             '  1api:\n'
             f'    image: {IMAGE}\n'
             '    env_file: .env\n')
-        result = self.deploy({'SERVICE_NAME': '1api'})
+        result = self.run_remote_script({'SERVICE_NAME': '1api'})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.home / 'validated-image').read_text(), IMAGE + '\n')
         self.assertTrue((self.home / 'deployed').exists())
@@ -339,7 +362,7 @@ class RemoteComposeTest(RemoteTest):
             '  user-api:\n'
             '    image: ghcr.io/example/app@${USER_API_IMAGE_DIGEST}\n'
             '    invalid_property: true\n')
-        result = self.deploy()
+        result = self.run_remote_script()
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.home / 'deployed').exists())
         self.assertEqual((self.home / '.env').read_text(), 'USER_API_IMAGE_DIGEST=old\n')
@@ -358,6 +381,14 @@ class ActionTest(unittest.TestCase):
     def test_deploy_action_dry_run_skips_deployment(self):
         self.assertEqual(step('deploy/action.yml', 'Deploy over SSH')['if'],
                          "inputs.dry-run != 'true'")
+
+    def test_root_action_checks_required_inputs_first(self):
+        self.assertEqual(steps('action.yml')[0]['name'], 'Validate required inputs (non dry-run)')
+
+    def test_resolved_values_reach_the_deployment_in_both_actions(self):
+        self.assertEqual(step('deploy/action.yml', 'Resolve and validate published image')['id'],
+                         'image')
+        self.assertEqual(step('action.yml', 'Resolve and validate published image')['id'], 'image')
 
     def test_root_action_validates_like_the_deploy_action(self):
         self.assertEqual(step('action.yml', 'Resolve and validate published image')['run'],

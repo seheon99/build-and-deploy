@@ -27,8 +27,8 @@ def references(node):
     return []
 
 
-def unpinned(file):
-    return [reference for reference in references(yaml.safe_load((ROOT / file).read_text()))
+def unpinned(text):
+    return [reference for reference in references(yaml.safe_load(text))
             if not is_pinned(reference)]
 
 
@@ -98,21 +98,26 @@ class ReferencesTest(unittest.TestCase):
         workflow = yaml.safe_load('jobs: {call: {uses: a/one/.github/workflows/ci.yml@v1}}')
         self.assertEqual(references(workflow), ['a/one/.github/workflows/ci.yml@v1'])
 
+    def test_reports_only_the_unpinned_action_in_a_file(self):
+        self.assertEqual(unpinned(f'runs: {{steps: [{{uses: a/one@v1}}, {{uses: b/two@{SHA}}}]}}'),
+                         ['a/one@v1'])
+
 
 class RepositoryTest(unittest.TestCase):
     def test_root_action(self):
-        self.assertEqual(unpinned('action.yml'), [])
+        self.assertEqual(unpinned((ROOT / 'action.yml').read_text()), [])
 
     def test_build_action(self):
-        self.assertEqual(unpinned('build/action.yml'), [])
+        self.assertEqual(unpinned((ROOT / 'build/action.yml').read_text()), [])
 
     def test_deploy_action(self):
-        self.assertEqual(unpinned('deploy/action.yml'), [])
+        self.assertEqual(unpinned((ROOT / 'deploy/action.yml').read_text()), [])
 
     def test_test_workflow(self):
-        self.assertEqual(unpinned('.github/workflows/test.yml'), [])
+        self.assertEqual(unpinned((ROOT / '.github/workflows/test.yml').read_text()), [])
 
-    def test_every_action_and_workflow_file_has_a_test_above(self):
+    def test_action_and_workflow_files_are_exactly_those_tested_above(self):
+        # For a new file, add a named test above and its path here.
         files = [*ROOT.rglob('action.yml'), *ROOT.rglob('action.yaml'),
                  *ROOT.glob('.github/workflows/*.yml'), *ROOT.glob('.github/workflows/*.yaml')]
         self.assertEqual(sorted(str(file.relative_to(ROOT)) for file in files),
