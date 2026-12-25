@@ -30,21 +30,11 @@ jobs:
           context: tests/build/fixtures/app
           build-args: GREETING=hello from CI
           push: false
-      - name: Reject an invalid image name
-        id: invalid
-        continue-on-error: true
-        uses: ./build
-        with:
-          image: ghcr.io/seheon99/Build-And-Deploy-Test
-          context: tests/build/fixtures/app
-          push: false
       - name: Check the results
         env:
           IMAGE: ${{ steps.build.outputs.image }}
-          INVALID: ${{ steps.invalid.outcome }}
         run: |
           test -z "$IMAGE"
-          test "$INVALID" = failure
           if grep -s ghcr.io ~/.docker/config.json; then
             echo 'The build logged in to GHCR' >&2
             exit 1

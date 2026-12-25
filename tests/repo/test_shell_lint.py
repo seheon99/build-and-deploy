@@ -40,18 +40,6 @@ class ShellcheckTest(unittest.TestCase):
         self.assertIn('SC3010', shellcheck('[[ -n "$IMAGE" ]]\n', shell='sh'))
 
 
-class BuildActionTest(unittest.TestCase):
-    def test_validate_inputs(self):
-        self.assertEqual(lint_step('build/action.yml', 'Validate inputs'), '')
-
-    def test_export_published_image(self):
-        self.assertEqual(lint_step('build/action.yml', 'Export published image'), '')
-
-    def test_shell_steps_are_exactly_those_tested_above(self):
-        self.assertEqual([step['name'] for step in shell_steps('build/action.yml')],
-                         ['Validate inputs', 'Export published image'])
-
-
 class DeployActionTest(unittest.TestCase):
     def test_validate_inputs(self):
         self.assertEqual(lint_step('deploy/action.yml', 'Validate inputs'), '')

@@ -21,27 +21,11 @@ inputs:
 outputs:
   image:
     description: Immutable image reference (repository@sha256:digest), empty when push is false
-    value: ${{ steps.image.outputs.image }}
+    value: ${{ inputs.push == 'true' && format('{0}@{1}', inputs.image, steps.build.outputs.digest) || '' }}
 
 runs:
   using: composite
   steps:
-    - name: Validate inputs
-      shell: bash
-      env:
-        IMAGE: ${{ inputs.image }}
-        PUSH: ${{ inputs.push }}
-      run: |
-        component='[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*'
-        if [[ ! "$IMAGE" =~ ^ghcr\.io(/$component){2,}$ ]]; then
-          echo 'image must be a lowercase GHCR repository without a tag or digest, such as ghcr.io/owner/app' >&2
-          exit 1
-        fi
-        if [[ "$PUSH" != 'true' && "$PUSH" != 'false' ]]; then
-          echo 'push must be true or false' >&2
-          exit 1
-        fi
-
     - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
     - if: inputs.push == 'true'
@@ -58,17 +42,6 @@ runs:
         build-args: ${{ inputs.build-args }}
         push: ${{ inputs.push }}
         tags: ${{ inputs.image }}:${{ github.sha }}
-        labels: |
-          org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          org.opencontainers.image.revision=${{ github.sha }}
+        labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
         cache-from: type=gha
         cache-to: type=gha,mode=max
-
-    - name: Export published image
-      id: image
-      if: inputs.push == 'true'
-      shell: bash
-      env:
-        IMAGE: ${{ inputs.image }}
-        DIGEST: ${{ steps.build.outputs.digest }}
-      run: echo "image=${IMAGE}@${DIGEST}" >> "$GITHUB_OUTPUT"
