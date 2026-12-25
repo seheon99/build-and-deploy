@@ -107,7 +107,3 @@ APP_IMAGE_DIGEST=
 ## Tailscale setup
 
 Create the tag `tag:ci-deploy` with access to the server's port 22, and a federated identity for your repository with that tag and the **Auth Keys > Write** scope. The deploy job needs `id-token: write`. See the [official guide](https://tailscale.com/docs/integrations/github/github-action).
-
-## If a deployment fails
-
-There is no automatic rollback, and `.env` may already name the new digest. To go back, re-run the `deploy` job of an earlier workflow run, up to 30 days old.
