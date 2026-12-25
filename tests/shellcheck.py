@@ -1,4 +1,4 @@
-"""Run shellcheck on the shell steps of every action and on every tracked shell script.
+"""Run shellcheck on the shell steps of every action and on every tracked *.sh file.
 
 actionlint covers the shell in workflow files, but it does not read action files.
 """
