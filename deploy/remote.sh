@@ -11,8 +11,8 @@ fail() {
 
 main() {
   local directory=$1 service=$2 image=$3
-  local digest=${image##*@} key=${service^^}
-  key=${key//-/_}_IMAGE_DIGEST
+  local digest=${image##*@} variable=${service^^}
+  variable=${variable//-/_}_IMAGE_DIGEST
 
   cd -- "$directory"
   [[ -r compose.yaml && -r .env && -w .env ]] ||
@@ -24,23 +24,31 @@ main() {
   [[ -n $project ]] || fail "compose.yaml needs a top-level name: with a literal project name"
   compose() { docker compose -p "$project" -f "$PWD/compose.yaml" "$@"; }
 
-  local count
-  count=$(grep -c "^$key=" .env) || true
-  [[ $count == 1 ]] || fail "$key must appear exactly once in .env (found $count)"
+  # Compose also accepts "export", spaces and a colon, so count every form as a definition.
+  local count definition="^([[:space:]]*(export[[:space:]]+)?${variable}[[:space:]]*[=:])"
+  count=$(grep -cE "$definition" .env) || true
+  [[ $count == 1 ]] || fail "$variable must appear exactly once in .env (found $count)"
 
   # Edit in place, so the file keeps its owner and mode and the directory need not be writable.
+  # Only the value is replaced, not a comment after it.
   # The trailing x stops $(...) from removing blank lines at the end of the file.
   local text
-  text=$(sed "s|^$key=[^[:space:]]*|$key=$digest|" .env && echo x)
+  text=$(sed -E "s/$definition([[:blank:]]*[^[:space:]#][^[:space:]]*)?/\1$digest/" .env && echo x)
   printf '%s' "${text%x}" > .env
 
-  local images
-  images=$(compose config --images "$service")
-  grep -qFx -- "$image" <<< "$images" || fail "compose.yaml does not use $image for $service"
+  # Read the service's own image: "config --images" would also list its dependencies.
+  local config used
+  config=$(compose config "$service")
+  used=$(awk -v service="$service" '
+    /^[^ ]/ { section = $1 }
+    /^  [^ ]/ { name = $1; gsub(/[":]/, "", name) }
+    section == "services:" && name == service && /^    image: / { print $2 }
+  ' <<< "$config")
+  [[ $used == "$image" ]] || fail "compose.yaml does not use $image for $service"
 
   compose pull -q "$service"
   compose up -d --no-deps --no-build --wait --wait-timeout 120 "$service" ||
-    fail "$service did not become healthy"
+    fail "$service did not become healthy within 120 seconds"
   echo "Deployed $image"
 }
 

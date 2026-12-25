@@ -1,5 +1,5 @@
 name: Deploy published Docker image
-description: Deploy an image digest to one Docker Compose service over SSH and wait until it is healthy.
+description: Deploy an image digest to one Docker Compose service over SSH and wait up to 120 seconds until it is healthy.
 
 inputs:
   image:

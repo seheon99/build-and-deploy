@@ -22,6 +22,8 @@ OLD_DIGEST = 'sha256:141c253bc4c3fd0a201d32dc1f493bcf3fff003b6df416dea4f41046e0f
 NEW_DIGEST = 'sha256:7b3ccabffc97de872a30dfd234fd972a66d247c8cfc69b0550f276481852627c'  # 1.36
 NEW_IMAGE = f'{REPOSITORY}@{NEW_DIGEST}'
 REMOTE_PATH = '/srv/app'
+# How the GitHub runner starts a step with "shell: bash".
+SHELL = ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c']
 
 COMPOSE = f'''\
 name: shop
@@ -43,6 +45,11 @@ def docker(*arguments, check=True, input=None):
     return result
 
 
+def action_inputs(host, key, host_key, overrides):
+    return {'image': NEW_IMAGE, 'service': 'user-api', 'remote-path': REMOTE_PATH, 'ssh-host': host,
+            'ssh-user': 'deployer', 'ssh-key': key, 'ssh-known-hosts': f'{host} {host_key}', **overrides}
+
+
 def step_environment(step, inputs):
     """Resolve a step's env the way the runner does."""
     return {name: re.sub(r'\$\{\{ inputs\.([a-z-]+) \}\}', lambda match: inputs[match[1]], value)
@@ -62,12 +69,10 @@ class ValidationTest(unittest.TestCase):
                 Path(directory, name).read_text().rstrip('\n') for name in ('key', 'key.pub', 'locked'))
 
     def validate(self, **overrides):
-        inputs = {'image': NEW_IMAGE, 'service': 'user-api', 'remote-path': REMOTE_PATH,
-                  'ssh-host': 'server.example', 'ssh-user': 'deployer', 'ssh-key': self.key,
-                  'ssh-known-hosts': 'server.example ' + self.public_key, **overrides}
+        inputs = action_inputs('server.example', self.key, self.public_key, overrides)
         step = ACTION['runs']['steps'][0]
         with tempfile.TemporaryDirectory() as directory:
-            result = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step['run']],
+            result = subprocess.run([*SHELL, step['run']],
                                     env=dict(os.environ, RUNNER_TEMP=directory,
                                              **step_environment(step, inputs)),
                                     capture_output=True, text=True)
@@ -138,7 +143,7 @@ class DeployTest(unittest.TestCase):
         return docker('exec', '-i', cls.server, 'bash', '-euc', script, **options).stdout
 
     def prepare(self, compose=COMPOSE, env='USER_API_IMAGE_DIGEST=\n', path=REMOTE_PATH):
-        """Create the app the way an operator would: the SSH user may write only .env."""
+        """Replace the app with one whose .env is the only thing the SSH user can write."""
         self.on_server(f'''
             docker ps -aq | xargs -r docker rm -f
             rm -rf {REMOTE_PATH}; mkdir -p "{path}"; cd "{path}"
@@ -148,13 +153,11 @@ class DeployTest(unittest.TestCase):
         self.on_server(f'cat > "{path}/.env"', input=env)
 
     def deploy(self, **overrides):
-        inputs = {'image': NEW_IMAGE, 'service': 'user-api', 'remote-path': REMOTE_PATH,
-                  'ssh-host': self.server, 'ssh-user': 'deployer', 'ssh-key': self.key,
-                  'ssh-known-hosts': f'{self.server} {self.host_key}', **overrides}
+        inputs = action_inputs(self.server, self.key, self.host_key, overrides)
         for step in ACTION['runs']['steps']:
             env = {'GITHUB_ACTION_PATH': '/action', 'RUNNER_TEMP': '/tmp', **step_environment(step, inputs)}
             result = docker('exec', *(f'--env={name}={value}' for name, value in env.items()), self.runner,
-                            'bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step['run'], check=False)
+                            *SHELL, step['run'], check=False)
             if result.returncode:
                 break
         return result
@@ -175,6 +178,12 @@ class DeployTest(unittest.TestCase):
         container = self.containers()['user-api']
         self.assertEqual(container['Config']['Image'], NEW_IMAGE)
         self.assertEqual(container['State']['Health']['Status'], 'healthy')
+
+    def assertStopped(self, result, *messages):
+        self.assertNotEqual(result.returncode, 0)
+        for message in messages:
+            self.assertIn(message, result.stderr)
+        self.assertEqual(self.containers(), {})
 
     def test_healthy_image_is_deployed(self):
         self.prepare()
@@ -225,11 +234,8 @@ class DeployTest(unittest.TestCase):
 
     def test_missing_project_name_stops_the_job(self):
         self.prepare(COMPOSE.replace('name: shop\n', ''))
-        result = self.deploy()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('compose.yaml needs a top-level name:', result.stderr)
+        self.assertStopped(self.deploy(), 'compose.yaml needs a top-level name:')
         self.assertEqual(self.env_file(), 'USER_API_IMAGE_DIGEST=\n')
-        self.assertEqual(self.containers(), {})
 
     def test_only_the_digest_value_changes_in_the_environment_file(self):
         before = ('# settings\r\n\nQUOTED="a|b & \\\\1 $HOME"\nOLD_USER_API_IMAGE_DIGEST=keep\n'
@@ -243,6 +249,14 @@ class DeployTest(unittest.TestCase):
                 self.assertEqual(self.env_file(), before.format(NEW_DIGEST, ending))
                 self.assertEqual(self.on_server(stat), attributes)
 
+    def test_digest_line_keeps_its_form(self):
+        for line in ('USER_API_IMAGE_DIGEST={}  # set by CI', 'export USER_API_IMAGE_DIGEST={}'):
+            for old in ('', OLD_DIGEST, ' ' + OLD_DIGEST, f'"{OLD_DIGEST}"'):
+                with self.subTest(line=line, old=old):
+                    self.prepare(env=line.format(old) + '\n')
+                    self.assertDeployed(self.deploy())
+                    self.assertEqual(self.env_file(), line.format(NEW_DIGEST) + '\n')
+
     def test_directory_that_the_ssh_user_cannot_write(self):
         self.prepare()
         self.on_server(f'! su deployer -c "touch {REMOTE_PATH}/new" 2>/dev/null')
@@ -251,32 +265,31 @@ class DeployTest(unittest.TestCase):
 
     def test_missing_or_duplicated_digest_variable_stops_the_job(self):
         for env, problem in (('OTHER=1\nMY_USER_API_IMAGE_DIGEST=\n', 'found 0'),
-                             ('USER_API_IMAGE_DIGEST=\nUSER_API_IMAGE_DIGEST=\n', 'found 2')):
+                             ('USER_API_IMAGE_DIGEST=\nUSER_API_IMAGE_DIGEST=\n', 'found 2'),
+                             ('USER_API_IMAGE_DIGEST=\nexport USER_API_IMAGE_DIGEST=\n', 'found 2'),
+                             ('USER_API_IMAGE_DIGEST=\n  USER_API_IMAGE_DIGEST = x\n', 'found 2')):
             with self.subTest(problem):
                 self.prepare(env=env)
-                result = self.deploy()
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn('USER_API_IMAGE_DIGEST must appear exactly once in .env', result.stderr)
-                self.assertIn(problem, result.stderr)
+                self.assertStopped(self.deploy(), 'USER_API_IMAGE_DIGEST must appear exactly once in .env',
+                                   problem)
                 self.assertEqual(self.env_file(), env)
-                self.assertEqual(self.containers(), {})
 
     def test_compose_file_that_does_not_use_the_image_fails_the_job(self):
-        self.prepare(COMPOSE.replace('${USER_API_IMAGE_DIGEST}', OLD_DIGEST))
-        result = self.deploy()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(f'compose.yaml does not use {NEW_IMAGE} for user-api', result.stderr)
-        self.assertEqual(self.containers(), {})
+        # A dependency that does use the image must not hide the problem.
+        self.prepare(COMPOSE.replace('${USER_API_IMAGE_DIGEST}', OLD_DIGEST) + f'''\
+    depends_on: [migrate]
+  migrate:
+    image: {REPOSITORY}@${{USER_API_IMAGE_DIGEST}}
+''')
+        self.assertStopped(self.deploy(), f'compose.yaml does not use {NEW_IMAGE} for user-api')
 
     def test_wrong_host_key_stops_before_anything_runs(self):
         self.prepare()
         other_key = docker('exec', self.runner, 'sh', '-c', 'rm -f /tmp/other*; ssh-keygen -q -t ed25519 '
                            '-N "" -f /tmp/other; cut -d" " -f1,2 /tmp/other.pub').stdout.strip()
         result = self.deploy(**{'ssh-known-hosts': f'{self.server} {other_key}'})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Host key verification failed', result.stderr)
+        self.assertStopped(result, 'Host key verification failed')
         self.assertEqual(self.env_file(), 'USER_API_IMAGE_DIGEST=\n')
-        self.assertEqual(self.containers(), {})
 
     def test_remote_path_is_never_run_as_a_command(self):
         path = f"{REMOTE_PATH}/it's $(touch injected); touch injected"
@@ -289,10 +302,7 @@ class DeployTest(unittest.TestCase):
             with self.subTest(command):
                 self.prepare()
                 self.on_server(f'cd {REMOTE_PATH}; {command}')
-                result = self.deploy()
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn('must hold a readable compose.yaml and a writable .env', result.stderr)
-                self.assertEqual(self.containers(), {})
+                self.assertStopped(self.deploy(), 'must hold a readable compose.yaml and a writable .env')
 
 
 if __name__ == '__main__':
